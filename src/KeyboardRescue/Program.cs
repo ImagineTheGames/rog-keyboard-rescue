@@ -27,6 +27,7 @@ namespace KeyboardRescue
                     case "reset": return RunReset(args);
                     case "ensure": return RunEnsure();
                     case "diag": return RunDiag();
+                    case "probe": return RunProbe();
                     default:
                         ConsoleOut.Attach();
                         Console.Error.WriteLine("usage: KeyboardRescue.exe [tray|fix|reset 1|2|3|ensure|probe|diag|install|uninstall]");
@@ -87,6 +88,13 @@ namespace KeyboardRescue
                     s.ProblemCode, s.Port?.ToString(CultureInfo.InvariantCulture) ?? "-",
                     s.LastArrival?.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) ?? "-", n.Name);
             }
+            return ExitOk;
+        }
+
+        private static int RunProbe()
+        {
+            ConsoleOut.Attach();
+            Console.WriteLine(HidProbe.Run(DeviceIds.Load(Paths.InstallDir)).ToJson());
             return ExitOk;
         }
 
