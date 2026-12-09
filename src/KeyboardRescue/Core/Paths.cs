@@ -24,6 +24,9 @@ namespace KeyboardRescue.Core
 
         public static string UserLog => Path.Combine(UserLogDir, "episodes.jsonl");
 
+        /// <summary>PID of the running tray, so the installer can stop it without touching other instances.</summary>
+        public static string TrayPidFile => Path.Combine(UserLogDir, "tray.pid");
+
         public static string TaskPath(string name) => TaskFolder + "\\" + name;
     }
 }

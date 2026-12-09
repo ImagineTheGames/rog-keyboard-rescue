@@ -28,6 +28,8 @@ namespace KeyboardRescue
                     case "ensure": return RunEnsure();
                     case "diag": return RunDiag();
                     case "probe": return RunProbe();
+                    case "install":
+                    case "uninstall": return Setup.Installer.Run(mode, args);
                     default:
                         ConsoleOut.Attach();
                         Console.Error.WriteLine("usage: KeyboardRescue.exe [tray|fix|reset 1|2|3|ensure|probe|diag|install|uninstall]");
