@@ -1,0 +1,29 @@
+using System;
+using System.IO;
+
+namespace KeyboardRescue.Core
+{
+    internal static class Paths
+    {
+        public const string AppName = "KeyboardRescue";
+        public const string ExeName = "KeyboardRescue.exe";
+        public const string TaskFolder = "\\KeyboardRescue";
+
+        public static string InstallDir =>
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), AppName);
+
+        public static string InstalledExe => Path.Combine(InstallDir, ExeName);
+
+        public static string ProgramDataDir =>
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), AppName);
+
+        public static string SystemLog => Path.Combine(ProgramDataDir, "reset.jsonl");
+
+        public static string UserLogDir =>
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), AppName);
+
+        public static string UserLog => Path.Combine(UserLogDir, "episodes.jsonl");
+
+        public static string TaskPath(string name) => TaskFolder + "\\" + name;
+    }
+}
