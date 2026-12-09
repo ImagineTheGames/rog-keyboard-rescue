@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Security.Principal;
+using System.Threading;
+using System.Windows.Forms;
 using KeyboardRescue.Core;
 using KeyboardRescue.Native;
 
@@ -24,6 +26,8 @@ namespace KeyboardRescue
             {
                 switch (mode)
                 {
+                    case "tray": return RunTray();
+                    case "fix": return RunFix();
                     case "reset": return RunReset(args);
                     case "ensure": return RunEnsure();
                     case "diag": return RunDiag();
@@ -46,6 +50,34 @@ namespace KeyboardRescue
             }
         }
 
+        private static int RunTray()
+        {
+            bool created;
+            using (var mutex = new Mutex(true, Signals.TrayMutex, out created))
+            {
+                if (!created) return ExitOk; // already running
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+                Application.Run(new Tray.TrayApp());
+            }
+            return ExitOk;
+        }
+
+        /// <summary>What a mouse button launches: ask the tray to fix (with escalation), or run level 1 directly.</summary>
+        private static int RunFix()
+        {
+            EventWaitHandle fix;
+            if (EventWaitHandle.TryOpenExisting(Signals.FixEvent, out fix))
+            {
+                using (fix) fix.Set();
+                return ExitOk;
+            }
+            string output;
+            return new ProcessCommandRunner().Run(Paths.SchtasksExe, "/run /tn \"" + Paths.TaskPath("Reset1") + "\"", out output) == 0
+                ? ExitOk : ExitFailed;
+        }
+
         private static int RunReset(string[] args)
         {
             int level;
@@ -54,7 +86,8 @@ namespace KeyboardRescue
                 return ExitUsage;
             if (!IsAdmin()) return ExitNotAdmin;
 
-            var result = new ResetEngine(new WindowsPnp(), new ProcessCommandRunner())
+            var result = new ResetEngine(new WindowsPnp(), new ProcessCommandRunner(), null,
+                    new WindowsPortCycler(), BlockerFinder.Find)
                 .Reset(level, DeviceIds.Load(Paths.InstallDir));
             Log("reset", result);
             return ExitCodeFor(result);

@@ -13,6 +13,7 @@ namespace KeyboardRescue.Core
         public const long DefaultMaxBytes = 1048576;
         private static readonly object Gate = new object();
 
+
         public static void Append(string path, IDictionary<string, object> record, long maxBytes = DefaultMaxBytes)
         {
             try

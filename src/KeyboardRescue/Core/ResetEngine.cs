@@ -13,6 +13,8 @@ namespace KeyboardRescue.Core
         public bool Success { get; set; }
         public bool NeedsReboot { get; set; }
         public bool ReEnumerated { get; set; }
+        /// <summary>File name of the app that vetoed the reset (Kernel-PnP event 225), if any.</summary>
+        public string BlockedBy { get; set; }
         public List<string> Steps { get; } = new List<string>();
         public DeviceState Before { get; set; }
         public DeviceState After { get; set; }
@@ -25,6 +27,7 @@ namespace KeyboardRescue.Core
             { "success", Success },
             { "needsReboot", NeedsReboot },
             { "reEnumerated", ReEnumerated },
+            { "blockedBy", BlockedBy },
             { "steps", Steps.ToArray() },
             { "before", Before?.ToRecord() },
             { "after", After?.ToRecord() },
@@ -33,23 +36,30 @@ namespace KeyboardRescue.Core
     }
 
     /// <summary>
-    /// Resets the keyboard's USB composite device with pnputil.
-    /// Level 1 restart, level 2 disable+enable, level 3 remove+rescan.
+    /// Resets the keyboard's USB composite device.
+    /// Level 1: USB port cycle (can't be vetoed by apps holding the device open), falling back to restart-device.
+    /// Level 2: disable+enable. Level 3: remove+rescan.
     /// </summary>
     internal sealed class ResetEngine
     {
         public const int RebootRequired = 3010;
         private const int EnableAttempts = 3;
         private static readonly TimeSpan StatusTimeout = TimeSpan.FromSeconds(10);
+        private static readonly TimeSpan ReconnectTimeout = TimeSpan.FromSeconds(5);
 
         private readonly IPnp _pnp;
         private readonly ICommandRunner _runner;
         private readonly Func<Func<bool>, TimeSpan, bool> _wait;
         private readonly TimeSpan _retryDelay;
+        private readonly IPortCycler _cycler;
+        private readonly Func<DateTime, string, string> _findBlocker;
         private readonly string _pnputil = Path.Combine(Environment.SystemDirectory, "pnputil.exe");
 
-        public ResetEngine(IPnp pnp, ICommandRunner runner, Func<Func<bool>, TimeSpan, bool> wait = null)
+        public ResetEngine(IPnp pnp, ICommandRunner runner, Func<Func<bool>, TimeSpan, bool> wait = null,
+            IPortCycler cycler = null, Func<DateTime, string, string> findBlocker = null)
         {
+            _cycler = cycler;
+            _findBlocker = findBlocker;
             _pnp = pnp;
             _runner = runner;
             _wait = wait ?? PollingWait;
@@ -60,6 +70,7 @@ namespace KeyboardRescue.Core
         {
             if (level < 1 || level > EscalationPolicy.MaxLevel) throw new ArgumentOutOfRangeException(nameof(level));
             var sw = Stopwatch.StartNew();
+            var started = DateTime.Now;
             var r = new ResetResult { Level = level };
 
             var id = _pnp.FindParent(ids);
@@ -75,7 +86,7 @@ namespace KeyboardRescue.Core
             switch (level)
             {
                 case 1:
-                    stepsOk = Exec(r, "restart-device", "/restart-device \"" + id + "\"");
+                    stepsOk = CyclePort(r, id) || Exec(r, "restart-device", "/restart-device \"" + id + "\"");
                     break;
                 case 2:
                     bool disabled = false;
@@ -95,8 +106,38 @@ namespace KeyboardRescue.Core
                     break;
             }
 
+            if (!stepsOk && _findBlocker != null)
+            {
+                try { r.BlockedBy = _findBlocker(started.AddSeconds(-1), id); }
+                catch (Exception) { /* diagnostics only */ }
+            }
+
             Finish(r, id, stepsOk, sw);
             return r;
+        }
+
+        private bool CyclePort(ResetResult r, string id)
+        {
+            if (_cycler == null) return false;
+            string detail;
+            bool ok;
+            try { ok = _cycler.Cycle(id, out detail); }
+            catch (Exception e) { ok = false; detail = e.GetType().Name; }
+            if (!ok)
+            {
+                r.Steps.Add("cycle-port failed " + detail);
+                return false;
+            }
+
+            // The hub can accept the request and still not cycle a healthy port: only a reconnect counts.
+            var before = r.Before?.LastArrival;
+            bool reconnected = _wait(() =>
+            {
+                var s = _pnp.GetState(id);
+                return s.Present && s.LastArrival != null && s.LastArrival != before;
+            }, ReconnectTimeout);
+            r.Steps.Add(reconnected ? "cycle-port ok" : "cycle-port ignored " + detail);
+            return reconnected;
         }
 
         /// <summary>Idempotent repair: re-enable if disabled, rescan if missing. Runs at boot and tray start.</summary>

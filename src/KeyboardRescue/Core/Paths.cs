@@ -28,5 +28,7 @@ namespace KeyboardRescue.Core
         public static string TrayPidFile => Path.Combine(UserLogDir, "tray.pid");
 
         public static string TaskPath(string name) => TaskFolder + "\\" + name;
+
+        public static string SchtasksExe => Path.Combine(Environment.SystemDirectory, "schtasks.exe");
     }
 }

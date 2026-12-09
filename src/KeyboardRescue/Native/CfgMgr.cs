@@ -80,6 +80,12 @@ namespace KeyboardRescue.Native
             return bytes == null ? null : System.Text.Encoding.Unicode.GetString(bytes).TrimEnd('\0');
         }
 
+        public static uint? UInt32Property(uint devInst, DEVPROPKEY key)
+        {
+            var bytes = RawProperty(devInst, key);
+            return bytes == null || bytes.Length < 4 ? (uint?)null : BitConverter.ToUInt32(bytes, 0);
+        }
+
         public static DateTime? FileTimeProperty(uint devInst, DEVPROPKEY key)
         {
             var bytes = RawProperty(devInst, key);

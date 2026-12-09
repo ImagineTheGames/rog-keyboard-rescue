@@ -46,6 +46,65 @@ namespace KeyboardRescue.Tests
         }
 
         [Fact]
+        public void Level1_CyclesPort_NoPnputil()
+        {
+            var runner = new FakeRunner();
+            var cycler = new FakeCycler { Works = true };
+            var pnp = new FakePnp(Id, Ok(Boot), Ok(Boot.AddDays(19))); // reconnects with a new arrival time
+            var r = new ResetEngine(pnp, runner, Instant, cycler).Reset(1, Ids);
+
+            Assert.True(r.Success);
+            Assert.Equal(new[] { Id }, cycler.Cycled);
+            Assert.Empty(runner.Args);
+            Assert.Contains("cycle-port ok", r.Steps);
+        }
+
+        [Fact]
+        public void Level1_CycleAcceptedButIgnored_FallsBackToRestart()
+        {
+            var runner = new FakeRunner();
+            var r = new ResetEngine(new FakePnp(Id, Ok(Boot)), runner, Instant, new FakeCycler { Works = true }).Reset(1, Ids);
+
+            Assert.Equal(new[] { "/restart-device \"" + Id + "\"" }, runner.Args);
+            Assert.Contains(r.Steps, x => x.StartsWith("cycle-port ignored"));
+        }
+
+        [Fact]
+        public void Level1_CycleFails_FallsBackToRestart()
+        {
+            var runner = new FakeRunner();
+            var r = new ResetEngine(new FakePnp(Id, Ok()), runner, Instant, new FakeCycler { Works = false }).Reset(1, Ids);
+
+            Assert.True(r.Success);
+            Assert.Equal(new[] { "/restart-device \"" + Id + "\"" }, runner.Args);
+        }
+
+        [Fact]
+        public void Vetoed_ReportsBlockingApp()
+        {
+            var runner = new FakeRunner { ExitFor = a => a.StartsWith("/disable-device") ? 3010 : 0 };
+            string askedFor = null;
+            var r = new ResetEngine(new FakePnp(Id, Ok()), runner, Instant, null,
+                (since, id) => { askedFor = id; return "GHelper.exe"; }).Reset(2, Ids);
+
+            Assert.Equal("GHelper.exe", r.BlockedBy);
+            Assert.Equal(Id, askedFor);
+            Assert.False(r.Success);
+            Assert.Equal("GHelper.exe", r.ToRecord()["blockedBy"]);
+        }
+
+        [Fact]
+        public void NotVetoed_NoBlockerLookup()
+        {
+            bool asked = false;
+            var r = new ResetEngine(new FakePnp(Id, Ok()), new FakeRunner(), Instant, null,
+                (since, id) => { asked = true; return "x"; }).Reset(2, Ids);
+
+            Assert.False(asked);
+            Assert.Null(r.BlockedBy);
+        }
+
+        [Fact]
         public void Level2_DisableThenEnable()
         {
             var runner = new FakeRunner();
@@ -197,6 +256,19 @@ namespace KeyboardRescue.Tests
             {
                 if (_states.Count > 0) _last = _states.Dequeue();
                 return _last;
+            }
+        }
+
+        internal sealed class FakeCycler : IPortCycler
+        {
+            public bool Works { get; set; }
+            public List<string> Cycled { get; } = new List<string>();
+
+            public bool Cycle(string instanceId, out string detail)
+            {
+                Cycled.Add(instanceId);
+                detail = Works ? "port 3" : "error 1";
+                return Works;
             }
         }
 
