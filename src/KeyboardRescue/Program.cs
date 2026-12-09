@@ -1,13 +1,109 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Security.Principal;
+using KeyboardRescue.Core;
+using KeyboardRescue.Native;
 
 namespace KeyboardRescue
 {
     internal static class Program
     {
+        public const int ExitOk = 0;
+        public const int ExitNotFound = 2;
+        public const int ExitFailed = 3;
+        public const int ExitNeedsReboot = 4;
+        public const int ExitNotAdmin = 5;
+        public const int ExitUsage = 64;
+
         [STAThread]
         private static int Main(string[] args)
         {
-            return 0;
+            var mode = args.Length > 0 ? args[0].ToLowerInvariant() : "tray";
+            try
+            {
+                switch (mode)
+                {
+                    case "reset": return RunReset(args);
+                    case "ensure": return RunEnsure();
+                    case "diag": return RunDiag();
+                    default:
+                        ConsoleOut.Attach();
+                        Console.Error.WriteLine("usage: KeyboardRescue.exe [tray|fix|reset 1|2|3|ensure|probe|diag|install|uninstall]");
+                        return ExitUsage;
+                }
+            }
+            catch (Exception e)
+            {
+                JsonLog.Append(IsAdmin() ? Paths.SystemLog : Paths.UserLog, new Dictionary<string, object>
+                {
+                    { "mode", mode }, { "crash", e.GetType().FullName + ": " + e.Message },
+                });
+                return ExitFailed;
+            }
+        }
+
+        private static int RunReset(string[] args)
+        {
+            int level;
+            if (args.Length < 2 || !int.TryParse(args[1], NumberStyles.None, CultureInfo.InvariantCulture, out level)
+                || level < 1 || level > EscalationPolicy.MaxLevel)
+                return ExitUsage;
+            if (!IsAdmin()) return ExitNotAdmin;
+
+            var result = new ResetEngine(new WindowsPnp(), new ProcessCommandRunner())
+                .Reset(level, DeviceIds.Load(Paths.InstallDir));
+            Log("reset", result);
+            return ExitCodeFor(result);
+        }
+
+        private static int RunEnsure()
+        {
+            if (!IsAdmin()) return ExitNotAdmin;
+            var result = new ResetEngine(new WindowsPnp(), new ProcessCommandRunner()).Ensure(DeviceIds.Load(Paths.InstallDir));
+            Log("ensure", result);
+            return ExitCodeFor(result);
+        }
+
+        private static int RunDiag()
+        {
+            ConsoleOut.Attach();
+            var pnp = new WindowsPnp();
+            var ids = DeviceIds.Load(Paths.InstallDir);
+            Console.WriteLine("Keyboard Rescue diagnostics");
+            Console.WriteLine("  hardware ids : " + string.Join(", ", ids));
+            var parent = pnp.FindParent(ids);
+            if (parent == null)
+            {
+                Console.WriteLine("  N-KEY keyboard not found");
+                return ExitNotFound;
+            }
+            foreach (var n in pnp.Tree(parent))
+            {
+                var s = n.State;
+                Console.WriteLine("{0}{1,-46} {2,-8} problem={3,-3} port={4} arrived={5}  {6}",
+                    new string(' ', 2 + n.Depth * 2), DeviceIds.Sanitize(n.InstanceId),
+                    !s.Present ? "MISSING" : s.Disabled ? "DISABLED" : s.StatusOk ? "OK" : "PROBLEM",
+                    s.ProblemCode, s.Port?.ToString(CultureInfo.InvariantCulture) ?? "-",
+                    s.LastArrival?.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) ?? "-", n.Name);
+            }
+            return ExitOk;
+        }
+
+        private static void Log(string mode, ResetResult result)
+        {
+            var record = result.ToRecord();
+            record["mode"] = mode;
+            JsonLog.Append(Paths.SystemLog, record);
+        }
+
+        private static int ExitCodeFor(ResetResult r) =>
+            !r.Found ? ExitNotFound : r.NeedsReboot ? ExitNeedsReboot : r.Success ? ExitOk : ExitFailed;
+
+        internal static bool IsAdmin()
+        {
+            using (var id = WindowsIdentity.GetCurrent())
+                return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
         }
     }
 }

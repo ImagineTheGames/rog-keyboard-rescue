@@ -1,0 +1,220 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using KeyboardRescue.Core;
+using Xunit;
+
+namespace KeyboardRescue.Tests
+{
+    public class ResetEngineTests
+    {
+        private const string Id = @"USB\VID_0B05&PID_19B6\5&274D72C6&0&3";
+        private static readonly IReadOnlyList<string> Ids = DeviceIds.Default;
+        private static readonly DateTime Boot = new DateTime(2026, 11, 20, 16, 28, 10);
+
+        private static DeviceState Ok(DateTime? arrival = null) =>
+            new DeviceState { InstanceId = Id, Present = true, StatusOk = true, LastArrival = arrival ?? Boot, Port = 3 };
+
+        private static DeviceState Broken() =>
+            new DeviceState { InstanceId = Id, Present = true, StatusOk = false, ProblemCode = 10, LastArrival = Boot, Port = 3 };
+
+        private static DeviceState DisabledState() =>
+            new DeviceState { InstanceId = Id, Present = true, StatusOk = false, Disabled = true, ProblemCode = 22, LastArrival = Boot, Port = 3 };
+
+        // Evaluates the predicate a few times without sleeping.
+        private static bool Instant(Func<bool> condition, TimeSpan timeout)
+        {
+            for (int i = 0; i < 5; i++) if (condition()) return true;
+            return false;
+        }
+
+        private static ResetEngine Engine(FakePnp pnp, FakeRunner runner) => new ResetEngine(pnp, runner, Instant);
+
+        [Fact]
+        public void Level1_RestartsParent_SuccessWhenStatusOk()
+        {
+            var pnp = new FakePnp(Id, Ok());
+            var runner = new FakeRunner();
+
+            var r = Engine(pnp, runner).Reset(1, Ids);
+
+            Assert.True(r.Found);
+            Assert.True(r.Success);
+            Assert.Equal(1, r.Level);
+            Assert.Equal(new[] { "/restart-device \"" + Id + "\"" }, runner.Args);
+            Assert.EndsWith("pnputil.exe", runner.Exes.Single(), StringComparison.OrdinalIgnoreCase);
+        }
+
+        [Fact]
+        public void Level2_DisableThenEnable()
+        {
+            var runner = new FakeRunner();
+            var r = Engine(new FakePnp(Id, Ok()), runner).Reset(2, Ids);
+
+            Assert.True(r.Success);
+            Assert.Equal(new[] { "/disable-device \"" + Id + "\"", "/enable-device \"" + Id + "\"" }, runner.Args);
+        }
+
+        [Fact]
+        public void Level2_EnableRetried3Times_WhenEnableFails()
+        {
+            var runner = new FakeRunner { ExitFor = a => a.StartsWith("/enable-device") ? 1 : 0 };
+            var r = Engine(new FakePnp(Id, DisabledState()), runner).Reset(2, Ids);
+
+            Assert.Equal(3, runner.Args.Count(a => a.StartsWith("/enable-device")));
+            Assert.False(r.Success);
+        }
+
+        [Fact]
+        public void Level2_EnableStillCalled_WhenDisableThrows()
+        {
+            var runner = new FakeRunner { ThrowFor = a => a.StartsWith("/disable-device") };
+            var r = Engine(new FakePnp(Id, Ok()), runner).Reset(2, Ids);
+
+            Assert.Contains("/enable-device \"" + Id + "\"", runner.Args);
+            Assert.False(r.Success);
+        }
+
+        [Fact]
+        public void Level3_RemoveThenScan()
+        {
+            var runner = new FakeRunner();
+            var r = Engine(new FakePnp(Id, Ok()), runner).Reset(3, Ids);
+
+            Assert.True(r.Success);
+            Assert.Equal(new[] { "/remove-device \"" + Id + "\"", "/scan-devices" }, runner.Args);
+        }
+
+        [Fact]
+        public void Exit3010_SetsNeedsReboot_NotSuccess()
+        {
+            var runner = new FakeRunner { ExitFor = a => 3010 };
+            var r = Engine(new FakePnp(Id, Ok()), runner).Reset(1, Ids);
+
+            Assert.True(r.NeedsReboot);
+            Assert.False(r.Success);
+        }
+
+        [Fact]
+        public void NotFound_NoCommandsRun()
+        {
+            var runner = new FakeRunner();
+            var r = Engine(new FakePnp(null), runner).Reset(1, Ids);
+
+            Assert.False(r.Found);
+            Assert.False(r.Success);
+            Assert.Empty(runner.Args);
+        }
+
+        [Fact]
+        public void StatusNeverOk_TimesOut_NotSuccess()
+        {
+            var r = Engine(new FakePnp(Id, Broken()), new FakeRunner()).Reset(1, Ids);
+
+            Assert.True(r.Found);
+            Assert.False(r.Success);
+        }
+
+        [Fact]
+        public void ReEnumerated_TrueWhenLastArrivalChanges()
+        {
+            var pnp = new FakePnp(Id, Ok(Boot), Ok(Boot.AddDays(19)));
+            var r = Engine(pnp, new FakeRunner()).Reset(1, Ids);
+
+            Assert.True(r.ReEnumerated);
+        }
+
+        [Fact]
+        public void ReEnumerated_FalseWhenLastArrivalSame()
+        {
+            var r = Engine(new FakePnp(Id, Ok(Boot)), new FakeRunner()).Reset(1, Ids);
+            Assert.False(r.ReEnumerated);
+        }
+
+        [Fact]
+        public void Ensure_Disabled_Enables()
+        {
+            var runner = new FakeRunner();
+            var r = Engine(new FakePnp(Id, DisabledState(), Ok()), runner).Ensure(Ids);
+
+            Assert.Equal(new[] { "/enable-device \"" + Id + "\"" }, runner.Args);
+            Assert.True(r.Success);
+        }
+
+        [Fact]
+        public void Ensure_Missing_Scans()
+        {
+            var pnp = new FakePnp(null) { FoundAfterScan = Id };
+            var runner = new FakeRunner { ExitFor = a => { if (a == "/scan-devices") pnp.Scanned = true; return 0; } };
+            var r = Engine(pnp, runner).Ensure(Ids);
+
+            Assert.Equal(new[] { "/scan-devices" }, runner.Args);
+            Assert.True(r.Found);
+        }
+
+        [Fact]
+        public void Ensure_Ok_NoOp()
+        {
+            var runner = new FakeRunner();
+            var r = Engine(new FakePnp(Id, Ok()), runner).Ensure(Ids);
+
+            Assert.Empty(runner.Args);
+            Assert.True(r.Success);
+        }
+
+        [Fact]
+        public void ToRecord_HasCamelCaseKeys_AndNoInstanceSuffix()
+        {
+            var r = Engine(new FakePnp(Id, Ok()), new FakeRunner()).Reset(1, Ids);
+            var rec = r.ToRecord();
+
+            foreach (var key in new[] { "level", "found", "success", "needsReboot", "reEnumerated", "steps", "before", "after", "elapsedMs" })
+                Assert.True(rec.ContainsKey(key), key);
+            var before = (IDictionary<string, object>)rec["before"];
+            Assert.Equal(@"USB\VID_0B05&PID_19B6", before["id"]);
+            Assert.Equal(3, before["port"]);
+            Assert.DoesNotContain("274D72C6", new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(rec));
+        }
+
+        internal sealed class FakePnp : IPnp
+        {
+            private string _found;
+            private readonly Queue<DeviceState> _states;
+            private DeviceState _last;
+            public string FoundAfterScan { get; set; }
+            public bool Scanned { get; set; }
+
+            public FakePnp(string found, params DeviceState[] states)
+            {
+                _found = found;
+                _states = new Queue<DeviceState>(states);
+                _last = states.LastOrDefault() ?? Ok();
+            }
+
+            public string FindParent(IReadOnlyList<string> hardwareIds) => Scanned && FoundAfterScan != null ? FoundAfterScan : _found;
+
+            public DeviceState GetState(string instanceId)
+            {
+                if (_states.Count > 0) _last = _states.Dequeue();
+                return _last;
+            }
+        }
+
+        internal sealed class FakeRunner : ICommandRunner
+        {
+            public List<string> Exes { get; } = new List<string>();
+            public List<string> Args { get; } = new List<string>();
+            public Func<string, int> ExitFor { get; set; } = a => 0;
+            public Func<string, bool> ThrowFor { get; set; } = a => false;
+
+            public int Run(string exe, string args, out string output)
+            {
+                Exes.Add(exe);
+                Args.Add(args);
+                output = "";
+                if (ThrowFor(args)) throw new InvalidOperationException("boom: " + args);
+                return ExitFor(args);
+            }
+        }
+    }
+}
