@@ -85,7 +85,7 @@ namespace KeyboardRescue.Tests
             var runner = new FakeRunner { ExitFor = a => a.StartsWith("/disable-device") ? 3010 : 0 };
             string askedFor = null;
             var r = new ResetEngine(new FakePnp(Id, Ok()), runner, Instant, null,
-                (since, id) => { askedFor = id; return "GHelper.exe"; }).Reset(2, Ids);
+                (since, id) => { askedFor = id; return "GHelper.exe"; }).Reset(3, Ids);
 
             Assert.Equal("GHelper.exe", r.BlockedBy);
             Assert.Equal(Id, askedFor);
@@ -98,50 +98,61 @@ namespace KeyboardRescue.Tests
         {
             bool asked = false;
             var r = new ResetEngine(new FakePnp(Id, Ok()), new FakeRunner(), Instant, null,
-                (since, id) => { asked = true; return "x"; }).Reset(2, Ids);
+                (since, id) => { asked = true; return "x"; }).Reset(3, Ids);
 
             Assert.False(asked);
             Assert.Null(r.BlockedBy);
         }
 
         [Fact]
-        public void Level2_DisableThenEnable()
+        public void Level2_RestartsDevice()
         {
             var runner = new FakeRunner();
-            var r = Engine(new FakePnp(Id, Ok()), runner).Reset(2, Ids);
+            var r = new ResetEngine(new FakePnp(Id, Ok()), runner, Instant, new FakeCycler { Works = true }).Reset(2, Ids);
 
             Assert.True(r.Success);
-            Assert.Equal(new[] { "/disable-device \"" + Id + "\"", "/enable-device \"" + Id + "\"" }, runner.Args);
+            Assert.Equal(new[] { "/restart-device \"" + Id + "\"" }, runner.Args);
         }
 
         [Fact]
-        public void Level2_EnableRetried3Times_WhenEnableFails()
+        public void Level3_ForceDisableThenEnable()
+        {
+            var runner = new FakeRunner();
+            var r = Engine(new FakePnp(Id, Ok()), runner).Reset(3, Ids);
+
+            Assert.True(r.Success);
+            Assert.Equal(new[] { "/disable-device \"" + Id + "\" /force", "/enable-device \"" + Id + "\"" }, runner.Args);
+        }
+
+        [Fact]
+        public void NoLevel_EverRemovesTheDevice()
+        {
+            for (int level = 1; level <= 3; level++)
+            {
+                var runner = new FakeRunner { ExitFor = a => 3010 };
+                Engine(new FakePnp(Id, Ok()), runner).Reset(level, Ids);
+                Assert.DoesNotContain(runner.Args, a => a.StartsWith("/remove-device"));
+            }
+        }
+
+        [Fact]
+        public void Level3_EnableRetried3Times_WhenEnableFails()
         {
             var runner = new FakeRunner { ExitFor = a => a.StartsWith("/enable-device") ? 1 : 0 };
-            var r = Engine(new FakePnp(Id, DisabledState()), runner).Reset(2, Ids);
+            var r = Engine(new FakePnp(Id, DisabledState()), runner).Reset(3, Ids);
 
             Assert.Equal(3, runner.Args.Count(a => a.StartsWith("/enable-device")));
             Assert.False(r.Success);
         }
 
         [Fact]
-        public void Level2_EnableStillCalled_WhenDisableThrows()
+        public void Level3_EnableStillCalled_WhenDisableThrows()
         {
             var runner = new FakeRunner { ThrowFor = a => a.StartsWith("/disable-device") };
-            var r = Engine(new FakePnp(Id, Ok()), runner).Reset(2, Ids);
+            var r = Engine(new FakePnp(Id, Ok()), runner).Reset(3, Ids);
 
             Assert.Contains("/enable-device \"" + Id + "\"", runner.Args);
             Assert.False(r.Success);
-        }
-
-        [Fact]
-        public void Level3_RemoveThenScan()
-        {
-            var runner = new FakeRunner();
-            var r = Engine(new FakePnp(Id, Ok()), runner).Reset(3, Ids);
-
-            Assert.True(r.Success);
-            Assert.Equal(new[] { "/remove-device \"" + Id + "\"", "/scan-devices" }, runner.Args);
         }
 
         [Fact]

@@ -209,3 +209,25 @@ confirmed working" once a key arrives.
   timeout per step.
 - Commits use the account's GitHub no-reply email if the local git email is
   personal.
+
+## Changes after hardware testing (2026-12-09)
+
+- **Apps can veto removal.** On the test PC, G-Helper holds the N-KEY vendor
+  collection `MI_00&Col04` open and vetoes every query-remove (Kernel-PnP
+  event 225). So `restart-device`, `disable-device` and `remove-device` all
+  fail while it runs.
+- **The port cycle works.** `IOCTL_USB_HUB_CYCLE_PORT` on the parent hub
+  re-enumerates the keyboard in about 0.3 s, and nothing can veto it. It is
+  now level 1, and it only counts if the device reconnects with a new
+  `LastArrivalDate`.
+- **Remove-device is dropped.** When `remove-device` is vetoed, it leaves the
+  composite parent unregistered while its children stay live, and a rescan
+  can't restore that until the veto holder closes or the PC reboots. The new
+  ladder is:
+  - L1: port cycle, falling back to `restart-device`
+  - L2: `restart-device`
+  - L3: `disable-device /force` plus a guaranteed enable
+- **Forced disable.** A plain disable of the keyboard fails with
+  `ERROR_NOT_DISABLEABLE` (0xE0000231), so L3 uses `/force`.
+- **Blocker reporting.** Every failed reset reports `blockedBy` (from event
+  225), so the tray can name the app to close.

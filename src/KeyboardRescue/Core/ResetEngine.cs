@@ -38,7 +38,7 @@ namespace KeyboardRescue.Core
     /// <summary>
     /// Resets the keyboard's USB composite device.
     /// Level 1: USB port cycle (can't be vetoed by apps holding the device open), falling back to restart-device.
-    /// Level 2: disable+enable. Level 3: remove+rescan.
+    /// Level 2: restart-device. Level 3: forced disable, then a guaranteed enable.
     /// </summary>
     internal sealed class ResetEngine
     {
@@ -86,13 +86,18 @@ namespace KeyboardRescue.Core
             switch (level)
             {
                 case 1:
+                    // A port cycle is a surprise removal: apps holding the device open cannot veto it.
                     stepsOk = CyclePort(r, id) || Exec(r, "restart-device", "/restart-device \"" + id + "\"");
                     break;
                 case 2:
+                    stepsOk = Exec(r, "restart-device", "/restart-device \"" + id + "\"");
+                    break;
+                default:
                     bool disabled = false;
                     try
                     {
-                        disabled = Exec(r, "disable-device", "/disable-device \"" + id + "\"");
+                        // /force: Windows treats the only built-in keyboard as critical and refuses a plain disable.
+                        disabled = Exec(r, "disable-device", "/disable-device \"" + id + "\" /force");
                     }
                     finally
                     {
@@ -100,11 +105,8 @@ namespace KeyboardRescue.Core
                         stepsOk = EnableWithRetry(r, id) && disabled;
                     }
                     break;
-                default:
-                    stepsOk = Exec(r, "remove-device", "/remove-device \"" + id + "\"");
-                    stepsOk &= Exec(r, "scan-devices", "/scan-devices");
-                    break;
             }
+            // No level uses remove-device: when an app vetoes it, the device is left half-removed.
 
             if (!stepsOk && _findBlocker != null)
             {
@@ -152,7 +154,7 @@ namespace KeyboardRescue.Core
 
             if (id == null || !state.Present)
             {
-                // After an interrupted remove-device the devnode is gone entirely: a rescan brings it back.
+                // Removed devices (e.g. uninstalled in Device Manager) are gone entirely: a rescan brings them back.
                 stepsOk = Exec(r, "scan-devices", "/scan-devices");
                 id = _pnp.FindParent(ids);
                 if (id == null)
