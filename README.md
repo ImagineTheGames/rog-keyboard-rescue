@@ -39,7 +39,10 @@ Rescue is that something, on demand.
 
 ## How it works
 
-- A tray icon (keyboard glyph) runs when you sign in. **Left-click it** when
+- A tray icon (keyboard glyph) runs when you sign in. Windows 11 hides new
+  tray icons under the **^** arrow, so on first run Keyboard Rescue marks its
+  icon "always visible". If you hide it yourself later, it leaves your choice
+  alone. **Left-click it** when
   the keyboard dies, or bind a spare mouse button to it (see below).
 - The reset runs as a fixed Windows scheduled task under SYSTEM, so there's
   **no admin prompt** when you use it. Your account can start those tasks but

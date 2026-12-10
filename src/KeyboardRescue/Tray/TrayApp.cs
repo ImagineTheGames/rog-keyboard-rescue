@@ -14,13 +14,14 @@ namespace KeyboardRescue.Tray
         private readonly NotifyIcon _icon;
         private readonly FixCoordinator _fix;
         private readonly System.Windows.Forms.Timer _settle = new System.Windows.Forms.Timer { Interval = 10000 };
+        private readonly System.Windows.Forms.Timer _pin = new System.Windows.Forms.Timer { Interval = 3000 };
+        private int _pinTries;
         private readonly EventWaitHandle _fixEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Signals.FixEvent);
         private readonly EventWaitHandle _exitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Signals.ExitEvent);
         private readonly SynchronizationContext _ui;
 
         public TrayApp()
         {
-
             _ui = SynchronizationContext.Current;
             _monitor = new InputMonitor(DeviceIds.Load(Paths.InstallDir));
 
@@ -39,6 +40,13 @@ namespace KeyboardRescue.Tray
             _icon.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) _fix.RequestFix("tray"); };
             _fix = new FixCoordinator(_monitor, Notify);
             _settle.Tick += (s, e) => { _settle.Stop(); _icon.Icon = TrayIcons.Get(TrayState.Idle); };
+            // Windows registers the icon's settings entry shortly after it first appears.
+            _pin.Tick += (s, e) =>
+            {
+                if (TrayPin.TryPromote(System.Reflection.Assembly.GetEntryAssembly().Location) || ++_pinTries >= 10) _pin.Stop();
+            };
+            _pin.Start();
+
             WritePid();
             StartSignalThread();
             Task.Run(() => { string o; new ProcessCommandRunner().Run(Paths.SchtasksExe, "/run /tn \"" + Paths.TaskPath("Ensure") + "\"", out o); });
@@ -94,6 +102,7 @@ namespace KeyboardRescue.Tray
             _icon.Dispose();
             _monitor.Dispose();
             _settle.Dispose();
+            _pin.Dispose();
             base.ExitThreadCore();
         }
     }
