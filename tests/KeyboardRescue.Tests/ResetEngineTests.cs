@@ -18,8 +18,8 @@ namespace KeyboardRescue.Tests
         private static DeviceState Broken() =>
             new DeviceState { InstanceId = Id, Present = true, StatusOk = false, ProblemCode = 10, LastArrival = Boot, Port = 3 };
 
-        private static DeviceState DisabledState() =>
-            new DeviceState { InstanceId = Id, Present = true, StatusOk = false, Disabled = true, ProblemCode = 22, LastArrival = Boot, Port = 3 };
+        private static DeviceState DisabledState(DateTime? arrival = null) =>
+            new DeviceState { InstanceId = Id, Present = true, StatusOk = false, Disabled = true, ProblemCode = 22, LastArrival = arrival ?? Boot, Port = 3 };
 
         // Evaluates the predicate a few times without sleeping.
         private static bool Instant(Func<bool> condition, TimeSpan timeout)
@@ -135,6 +135,19 @@ namespace KeyboardRescue.Tests
 
             Assert.False(r.Success);
             Assert.Contains(r.Steps, x => x.StartsWith("cycle-port-by-id none"));
+        }
+
+        [Fact]
+        public void AnyLevel_DeviceComesBackDisabled_IsReEnabled()
+        {
+            var runner = new FakeRunner();
+            // before: OK; after the port cycle the device re-arrives disabled (stale disable flag); enable fixes it
+            var back = Boot.AddDays(19);
+            var pnp = new FakePnp(Id, Ok(Boot), DisabledState(back), DisabledState(back), Ok(back));
+            var r = new ResetEngine(pnp, runner, Instant, new FakeCycler { Works = true }).Reset(3, Ids);
+
+            Assert.Contains("/enable-device \"" + Id + "\"", runner.Args);
+            Assert.True(r.Success);
         }
 
         [Fact]

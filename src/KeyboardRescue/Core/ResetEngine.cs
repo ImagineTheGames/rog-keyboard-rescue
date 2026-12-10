@@ -101,6 +101,11 @@ namespace KeyboardRescue.Core
             }
             // No level uses remove-device: when an app vetoes it, the device is left half-removed.
 
+            // A queued disable (from anywhere) takes effect when the device re-arrives: never leave it disabled.
+            var afterAction = _pnp.GetState(id);
+            if (afterAction.Present && afterAction.Disabled)
+                stepsOk &= EnableWithRetry(r, id);
+
             if (!stepsOk && _findBlocker != null)
             {
                 try { r.BlockedBy = _findBlocker(started.AddSeconds(-1), id); }
