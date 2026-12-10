@@ -51,9 +51,9 @@ Rescue is that something, on demand.
 |-------|--------------|
 | 1 | **USB port reset**: the keyboard's hub port is cycled, so the keyboard disconnects and reconnects like an unplug/replug. Windows treats it as a surprise removal, so no program can block it. It counts only if the keyboard actually reconnects; if not, it falls back to restarting the device. |
 | 2 | Restart the keyboard's USB device (driver stop and start). |
-| 3 | Forced disable, then a guaranteed re-enable. |
+| 3 | Ask every USB hub which port the keyboard is on, reset that port, then rescan for hardware. This works even when Windows' record of the keyboard is broken. |
 
-On a G834JYR the level-1 port reset re-connects the keyboard in about 0.3 s.
+On a G834JYR, levels 1 and 2 reconnect the keyboard in under a second.
 
 Keyboard Rescue never *removes* the device. If another program blocks a
 removal, Windows leaves it half-removed until you reboot. The port reset
@@ -63,14 +63,15 @@ people.
 - A balloon tells you what happened. As soon as you type on the built-in
   keyboard again, it confirms "Keyboard is working".
 - A boot-time task and every tray start make sure the keyboard is never left
-  disabled.
+  disabled or half-removed. If it is, they re-enable it, or reset its port and
+  rescan.
 
 ### If it says "GHelper.exe blocked the reset"
 
-Levels 2 and 3 ask Windows to stop the device, and Windows refuses while a
-program holds it open. [G-Helper](https://github.com/seerge/g-helper) keeps one
-of the keyboard's control channels open, so those levels are blocked while it
-runs. Level 1, the port reset, still works. If you get this message, close
+Level 2 asks Windows to stop the device, and Windows refuses while a program
+holds it open. [G-Helper](https://github.com/seerge/g-helper) keeps one
+of the keyboard's control channels open, so that level is blocked while it
+runs. The port resets (levels 1 and 3) still work. If you get this message, close
 G-Helper from its tray icon, then press Fix again.
 
 Running G-Helper **and** Armoury Crate's services at the same time means two

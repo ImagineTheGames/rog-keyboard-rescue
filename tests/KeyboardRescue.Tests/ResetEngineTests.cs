@@ -82,10 +82,10 @@ namespace KeyboardRescue.Tests
         [Fact]
         public void Vetoed_ReportsBlockingApp()
         {
-            var runner = new FakeRunner { ExitFor = a => a.StartsWith("/disable-device") ? 3010 : 0 };
+            var runner = new FakeRunner { ExitFor = a => a.StartsWith("/restart-device") ? 3010 : 0 };
             string askedFor = null;
             var r = new ResetEngine(new FakePnp(Id, Ok()), runner, Instant, null,
-                (since, id) => { askedFor = id; return "GHelper.exe"; }).Reset(3, Ids);
+                (since, id) => { askedFor = id; return "GHelper.exe"; }).Reset(2, Ids);
 
             Assert.Equal("GHelper.exe", r.BlockedBy);
             Assert.Equal(Id, askedFor);
@@ -98,7 +98,7 @@ namespace KeyboardRescue.Tests
         {
             bool asked = false;
             var r = new ResetEngine(new FakePnp(Id, Ok()), new FakeRunner(), Instant, null,
-                (since, id) => { asked = true; return "x"; }).Reset(3, Ids);
+                (since, id) => { asked = true; return "x"; }).Reset(2, Ids);
 
             Assert.False(asked);
             Assert.Null(r.BlockedBy);
@@ -115,13 +115,26 @@ namespace KeyboardRescue.Tests
         }
 
         [Fact]
-        public void Level3_ForceDisableThenEnable()
+        public void Level3_CyclesHubPortFoundByIds_ThenScans()
         {
             var runner = new FakeRunner();
-            var r = Engine(new FakePnp(Id, Ok()), runner).Reset(3, Ids);
+            var cycler = new FakeCycler { Works = true };
+            var pnp = new FakePnp(Id, Ok(Boot), Ok(Boot.AddDays(19)));
+            var r = new ResetEngine(pnp, runner, Instant, cycler).Reset(3, Ids);
 
             Assert.True(r.Success);
-            Assert.Equal(new[] { "/disable-device \"" + Id + "\" /force", "/enable-device \"" + Id + "\"" }, runner.Args);
+            Assert.Equal(Ids, cycler.CycledByIds);
+            Assert.Equal(new[] { "/scan-devices" }, runner.Args);
+            Assert.True(r.ReEnumerated);
+        }
+
+        [Fact]
+        public void Level3_CycleFindsNothing_NotSuccess()
+        {
+            var r = new ResetEngine(new FakePnp(Id, Ok()), new FakeRunner(), Instant, new FakeCycler { Works = false }).Reset(3, Ids);
+
+            Assert.False(r.Success);
+            Assert.Contains(r.Steps, x => x.StartsWith("cycle-port-by-id none"));
         }
 
         [Fact]
@@ -133,26 +146,6 @@ namespace KeyboardRescue.Tests
                 Engine(new FakePnp(Id, Ok()), runner).Reset(level, Ids);
                 Assert.DoesNotContain(runner.Args, a => a.StartsWith("/remove-device"));
             }
-        }
-
-        [Fact]
-        public void Level3_EnableRetried3Times_WhenEnableFails()
-        {
-            var runner = new FakeRunner { ExitFor = a => a.StartsWith("/enable-device") ? 1 : 0 };
-            var r = Engine(new FakePnp(Id, DisabledState()), runner).Reset(3, Ids);
-
-            Assert.Equal(3, runner.Args.Count(a => a.StartsWith("/enable-device")));
-            Assert.False(r.Success);
-        }
-
-        [Fact]
-        public void Level3_EnableStillCalled_WhenDisableThrows()
-        {
-            var runner = new FakeRunner { ThrowFor = a => a.StartsWith("/disable-device") };
-            var r = Engine(new FakePnp(Id, Ok()), runner).Reset(3, Ids);
-
-            Assert.Contains("/enable-device \"" + Id + "\"", runner.Args);
-            Assert.False(r.Success);
         }
 
         [Fact]
@@ -223,6 +216,32 @@ namespace KeyboardRescue.Tests
         }
 
         [Fact]
+        public void Ensure_Missing_CyclesPortByVidPid_ThenScans()
+        {
+            var pnp = new FakePnp(null) { FoundAfterScan = Id };
+            var runner = new FakeRunner { ExitFor = a => { if (a == "/scan-devices") pnp.Scanned = true; return 0; } };
+            var cycler = new FakeCycler { Works = true };
+
+            var r = new ResetEngine(pnp, runner, Instant, cycler).Ensure(Ids);
+
+            Assert.Equal(Ids, cycler.CycledByIds);
+            Assert.Contains(r.Steps, x => x.StartsWith("cycle-port-by-id ok"));
+            Assert.Equal(new[] { "/scan-devices" }, runner.Args);
+            Assert.True(r.Found);
+        }
+
+        [Fact]
+        public void Ensure_Missing_NoCyclerMatch_StillScans()
+        {
+            var pnp = new FakePnp(null);
+            var runner = new FakeRunner();
+            var r = new ResetEngine(pnp, runner, Instant, new FakeCycler { Works = false }).Ensure(Ids);
+
+            Assert.Equal(new[] { "/scan-devices" }, runner.Args);
+            Assert.False(r.Found);
+        }
+
+        [Fact]
         public void Ensure_Ok_NoOp()
         {
             var runner = new FakeRunner();
@@ -275,10 +294,19 @@ namespace KeyboardRescue.Tests
             public bool Works { get; set; }
             public List<string> Cycled { get; } = new List<string>();
 
+            public IReadOnlyList<string> CycledByIds { get; private set; }
+
             public bool Cycle(string instanceId, out string detail)
             {
                 Cycled.Add(instanceId);
                 detail = Works ? "port 3" : "error 1";
+                return Works;
+            }
+
+            public bool CycleByIds(IReadOnlyList<string> ids, out string detail)
+            {
+                CycledByIds = ids;
+                detail = Works ? "hub port 3" : "no match";
                 return Works;
             }
         }

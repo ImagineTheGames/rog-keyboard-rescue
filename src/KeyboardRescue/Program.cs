@@ -96,7 +96,8 @@ namespace KeyboardRescue
         private static int RunEnsure()
         {
             if (!IsAdmin()) return ExitNotAdmin;
-            var result = new ResetEngine(new WindowsPnp(), new ProcessCommandRunner()).Ensure(DeviceIds.Load(Paths.InstallDir));
+            var result = new ResetEngine(new WindowsPnp(), new ProcessCommandRunner(), null, new WindowsPortCycler())
+                .Ensure(DeviceIds.Load(Paths.InstallDir));
             Log("ensure", result);
             return ExitCodeFor(result);
         }
@@ -108,10 +109,12 @@ namespace KeyboardRescue
             var ids = DeviceIds.Load(Paths.InstallDir);
             Console.WriteLine("Keyboard Rescue diagnostics");
             Console.WriteLine("  hardware ids : " + string.Join(", ", ids));
+            foreach (var port in WindowsPortCycler.FindPorts(ids))
+                Console.WriteLine("  on USB hub port {0} ({1})", port.Port, port.HubPath.Split('#')[1]);
             var parent = pnp.FindParent(ids);
             if (parent == null)
             {
-                Console.WriteLine("  N-KEY keyboard not found");
+                Console.WriteLine("  N-KEY keyboard not found in Windows' device list");
                 return ExitNotFound;
             }
             foreach (var n in pnp.Tree(parent))

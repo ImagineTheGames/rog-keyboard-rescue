@@ -221,13 +221,17 @@ confirmed working" once a key arrives.
   now level 1, and it only counts if the device reconnects with a new
   `LastArrivalDate`.
 - **Remove-device is dropped.** When `remove-device` is vetoed, it leaves the
-  composite parent unregistered while its children stay live, and a rescan
-  can't restore that until the veto holder closes or the PC reboots. The new
-  ladder is:
-  - L1: port cycle, falling back to `restart-device`
+  composite parent unregistered while its children stay live (event 420).
+  Neither a rescan nor closing the veto holder restores it.
+- **Disable is refused.** `disable-device` is refused for the built-in
+  keyboard: `ERROR_NOT_DISABLEABLE`, and with `/force` it returns 3010 even
+  with nothing vetoing.
+- **Final ladder:**
+  - L1: port cycle via the PnP parent, falling back to `restart-device`
   - L2: `restart-device`
-  - L3: `disable-device /force` plus a guaranteed enable
-- **Forced disable.** A plain disable of the keyboard fails with
-  `ERROR_NOT_DISABLEABLE` (0xE0000231), so L3 uses `/force`.
+  - L3: find the hub port by VID/PID with
+    `IOCTL_USB_GET_NODE_CONNECTION_INFORMATION_EX`, cycle it, then rescan
+- **Self-heal.** `ensure` uses the same hub search to heal a half-removed
+  keyboard without a reboot (verified on the test PC).
 - **Blocker reporting.** Every failed reset reports `blockedBy` (from event
   225), so the tray can name the app to close.

@@ -38,7 +38,7 @@ namespace KeyboardRescue.Core
     /// <summary>
     /// Resets the keyboard's USB composite device.
     /// Level 1: USB port cycle (can't be vetoed by apps holding the device open), falling back to restart-device.
-    /// Level 2: restart-device. Level 3: forced disable, then a guaranteed enable.
+    /// Level 2: restart-device. Level 3: find the keyboard's hub port by VID/PID, cycle it, rescan.
     /// </summary>
     internal sealed class ResetEngine
     {
@@ -93,17 +93,10 @@ namespace KeyboardRescue.Core
                     stepsOk = Exec(r, "restart-device", "/restart-device \"" + id + "\"");
                     break;
                 default:
-                    bool disabled = false;
-                    try
-                    {
-                        // /force: Windows treats the only built-in keyboard as critical and refuses a plain disable.
-                        disabled = Exec(r, "disable-device", "/disable-device \"" + id + "\" /force");
-                    }
-                    finally
-                    {
-                        // Never leave the keyboard disabled, whatever happened above.
-                        stepsOk = EnableWithRetry(r, id) && disabled;
-                    }
+                    // Find the keyboard's hub port by asking the hubs (independent of Windows' device records),
+                    // replug it, then rescan in case it came back as a new device.
+                    stepsOk = CycleByIds(r, ids, id);
+                    stepsOk &= Exec(r, "scan-devices", "/scan-devices");
                     break;
             }
             // No level uses remove-device: when an app vetoes it, the device is left half-removed.
@@ -142,6 +135,34 @@ namespace KeyboardRescue.Core
             return reconnected;
         }
 
+        /// <summary>Cycles whichever hub port has the keyboard. With <paramref name="verifyId"/>, only a reconnect counts.</summary>
+        private bool CycleByIds(ResetResult r, IReadOnlyList<string> ids, string verifyId)
+        {
+            if (_cycler == null) return false;
+            string detail;
+            bool cycled;
+            try { cycled = _cycler.CycleByIds(ids, out detail); }
+            catch (Exception e) { cycled = false; detail = e.GetType().Name; }
+            if (!cycled)
+            {
+                r.Steps.Add("cycle-port-by-id none " + detail);
+                return false;
+            }
+            if (verifyId == null)
+            {
+                r.Steps.Add("cycle-port-by-id ok " + detail);
+                return true;
+            }
+            var before = r.Before?.LastArrival;
+            bool reconnected = _wait(() =>
+            {
+                var s = _pnp.GetState(verifyId);
+                return s.Present && s.LastArrival != null && s.LastArrival != before;
+            }, ReconnectTimeout);
+            r.Steps.Add((reconnected ? "cycle-port-by-id ok " : "cycle-port-by-id ignored ") + detail);
+            return reconnected;
+        }
+
         /// <summary>Idempotent repair: re-enable if disabled, rescan if missing. Runs at boot and tray start.</summary>
         public ResetResult Ensure(IReadOnlyList<string> ids)
         {
@@ -154,8 +175,11 @@ namespace KeyboardRescue.Core
 
             if (id == null || !state.Present)
             {
-                // Removed devices (e.g. uninstalled in Device Manager) are gone entirely: a rescan brings them back.
+                // A half-removed keyboard (vetoed uninstall) only comes back through a real reconnect;
+                // a removed one (uninstalled in Device Manager) comes back with a rescan.
+                CycleByIds(r, ids, null);
                 stepsOk = Exec(r, "scan-devices", "/scan-devices");
+                _wait(() => _pnp.FindParent(ids) != null, StatusTimeout);
                 id = _pnp.FindParent(ids);
                 if (id == null)
                 {
