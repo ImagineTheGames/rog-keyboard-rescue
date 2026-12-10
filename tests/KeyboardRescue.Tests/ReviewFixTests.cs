@@ -37,7 +37,22 @@ namespace KeyboardRescue.Tests
         public void FolderOwnedByNormalUser_NotTrusted()
         {
             Directory.CreateDirectory(_dir);
+            // Elevated runners (CI) create folders owned by Administrators: make the owner a plain user explicitly.
+            var sec = Directory.GetAccessControl(_dir, System.Security.AccessControl.AccessControlSections.Owner);
+            sec.SetOwner(WindowsIdentity.GetCurrent().User);
+            Directory.SetAccessControl(_dir, sec);
             Assert.False(LogFolderTrust.IsTrusted(_dir));
+        }
+
+        [Fact]
+        public void FolderOwnedByAdministrators_Trusted_WhenElevated()
+        {
+            if (!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator)) return; // needs elevation
+            Directory.CreateDirectory(_dir);
+            var sec = Directory.GetAccessControl(_dir, System.Security.AccessControl.AccessControlSections.Owner);
+            sec.SetOwner(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
+            Directory.SetAccessControl(_dir, sec);
+            Assert.True(LogFolderTrust.IsTrusted(_dir));
         }
 
         [Fact]
