@@ -40,6 +40,19 @@ namespace KeyboardRescue.Tests
         }
 
         [Fact]
+        public void MatchesRequestedLevelOnly()
+        {
+            var lines = new[]
+            {
+                "{\"t\":\"2026-12-09T18:30:01-05:00\",\"mode\":\"reset\",\"level\":2}",
+                "{\"t\":\"2026-12-09T18:30:05-05:00\",\"mode\":\"reset\",\"level\":1}",
+            };
+
+            Assert.Equal(2, SystemLogReader.FindResult(lines, Since, "reset", 2)["level"]);
+            Assert.Null(SystemLogReader.FindResult(lines, Since, "reset", 3));
+        }
+
+        [Fact]
         public void PicksLatestMatching()
         {
             var lines = new[]

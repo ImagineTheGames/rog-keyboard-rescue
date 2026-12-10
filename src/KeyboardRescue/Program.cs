@@ -42,10 +42,12 @@ namespace KeyboardRescue
             }
             catch (Exception e)
             {
-                JsonLog.Append(IsAdmin() ? Paths.SystemLog : Paths.UserLog, new Dictionary<string, object>
+                var crash = new Dictionary<string, object>
                 {
-                    { "mode", mode }, { "crash", e.GetType().FullName + ": " + e.Message },
-                });
+                    { "mode", mode }, { "crash", e.GetType().FullName + ": " + LogText.Scrub(e.Message) },
+                };
+                if (!IsAdmin()) JsonLog.Append(Paths.UserLog, crash);
+                else if (LogFolderTrust.IsTrusted(Paths.ProgramDataDir)) JsonLog.Append(Paths.SystemLog, crash);
                 return ExitFailed;
             }
         }
@@ -138,6 +140,8 @@ namespace KeyboardRescue
 
         private static void Log(string mode, ResetResult result)
         {
+            // Never write as SYSTEM into a folder a normal user could have planted or redirected.
+            if (!LogFolderTrust.IsTrusted(Paths.ProgramDataDir)) return;
             var record = result.ToRecord();
             record["mode"] = mode;
             JsonLog.Append(Paths.SystemLog, record);

@@ -103,7 +103,10 @@ Install does the following:
 - creates the tasks `\KeyboardRescue\Reset1`, `Reset2`, `Reset3` and `Ensure`
   (the last also runs at boot)
 - adds a sign-in startup entry for the tray icon
-- creates a log folder that only SYSTEM and admins can write to
+- creates a log folder owned by Administrators that only SYSTEM and admins can
+  write to. Anything already sitting at that path, such as a folder someone
+  else created or a link elsewhere, is moved aside or unlinked first, and the
+  SYSTEM tasks refuse to log into an untrusted folder.
 
 To uninstall:
 ```powershell
@@ -137,15 +140,22 @@ running, `fix` runs level 1 directly.
 ## Logs and privacy
 
 - `%LOCALAPPDATA%\KeyboardRescue\episodes.jsonl` records each Fix press:
-  - how long ago the built-in keyboard, other keyboards and the mouse were
-    last used (timings only)
+  - how long ago the built-in keyboard and other keyboards were last used
+    (timings only)
+  - the Windows status of each of the keyboard's devices
   - the probe result
   - which reset ran and whether you typed again afterwards
 - `C:\ProgramData\KeyboardRescue\reset.jsonl` is what the SYSTEM task did.
 
 Key contents are never read: the app only looks at raw-input *headers* (which
-device, not which key). Device IDs are logged without their unique instance
+device, not which key). The mouse isn't watched at all, so a high-polling
+gaming mouse costs nothing. Device IDs are logged without their unique instance
 suffix. Logs rotate at 1 MB.
+
+Each Fix press also runs a read-only health check of the keyboard
+controller's HID channels. It only reads the standard lighting-attributes
+report. To turn it off, create an empty file named `noprobe` in
+`%LOCALAPPDATA%\KeyboardRescue\`.
 
 These logs are what will tell us which reset level actually clears a real
 freeze, and whether a freeze can be detected automatically in a future

@@ -46,6 +46,7 @@ namespace KeyboardRescue.Core
         private const int EnableAttempts = 3;
         private static readonly TimeSpan StatusTimeout = TimeSpan.FromSeconds(10);
         private static readonly TimeSpan ReconnectTimeout = TimeSpan.FromSeconds(5);
+        private static readonly TimeSpan RecheckTimeout = TimeSpan.FromSeconds(3);
 
         private readonly IPnp _pnp;
         private readonly ICommandRunner _runner;
@@ -175,6 +176,12 @@ namespace KeyboardRescue.Core
             var r = new ResetResult { Level = 0 };
 
             var id = _pnp.FindParent(ids);
+            if (id == null)
+            {
+                // Device lists can be briefly incomplete (boot, another reset in flight): look again
+                // before doing anything the user didn't ask for.
+                _wait(() => (id = _pnp.FindParent(ids)) != null, RecheckTimeout);
+            }
             DeviceState state = id == null ? null : _pnp.GetState(id);
             bool stepsOk = true;
 
@@ -207,6 +214,12 @@ namespace KeyboardRescue.Core
         {
             DeviceState after = null;
             bool ok = _wait(() => (after = _pnp.GetState(id)).Present && after.StatusOk, StatusTimeout);
+            if (!ok && after != null && after.Present && after.Disabled)
+            {
+                // A queued disable can take effect after the action returned: switch it back on.
+                stepsOk &= EnableWithRetry(r, id);
+                ok = _wait(() => (after = _pnp.GetState(id)).Present && after.StatusOk, StatusTimeout);
+            }
             r.After = after ?? _pnp.GetState(id);
             r.ReEnumerated = r.Before?.LastArrival != null && r.After.LastArrival != null
                              && r.After.LastArrival != r.Before.LastArrival;

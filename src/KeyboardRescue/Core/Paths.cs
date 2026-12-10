@@ -30,5 +30,11 @@ namespace KeyboardRescue.Core
         public static string TaskPath(string name) => TaskFolder + "\\" + name;
 
         public static string SchtasksExe => Path.Combine(Environment.SystemDirectory, "schtasks.exe");
+
+        // Always launch system tools by full path: an elevated process must never pick up an
+        // explorer.exe/cmd.exe/ping.exe planted next to the installer or in the current folder.
+        public static string ExplorerExe => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+        public static string CmdExe => Path.Combine(Environment.SystemDirectory, "cmd.exe");
+        public static string PingExe => Path.Combine(Environment.SystemDirectory, "PING.EXE");
     }
 }

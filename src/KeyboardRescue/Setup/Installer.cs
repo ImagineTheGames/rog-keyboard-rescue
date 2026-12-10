@@ -93,7 +93,7 @@ namespace KeyboardRescue.Setup
                 File.Copy(SelfPath, Paths.InstalledExe, true);
             log.AppendLine("Program:  " + Paths.InstalledExe);
 
-            SecureLogFolder();
+            SecureLogFolder(log);
             log.AppendLine("Logs:     " + Paths.ProgramDataDir + " (system), " + Paths.UserLogDir + " (yours)");
 
             dynamic service = ConnectScheduler();
@@ -112,7 +112,8 @@ namespace KeyboardRescue.Setup
             folder.GetTask("Ensure").Run(null);
 
             // explorer.exe starts the tray un-elevated, as the signed-in user.
-            Process.Start(new ProcessStartInfo("explorer.exe", "\"" + Paths.InstalledExe + "\"") { UseShellExecute = false });
+            Process.Start(new ProcessStartInfo(Paths.ExplorerExe, "\"" + Paths.InstalledExe + "\"")
+                { UseShellExecute = false, WorkingDirectory = Environment.SystemDirectory });
             log.AppendLine("Installed. The keyboard icon is in the tray by the clock (it may be under the ^ arrow).");
             return Program.ExitOk;
         }
@@ -144,9 +145,9 @@ namespace KeyboardRescue.Setup
                 if (runningFromInstallDir)
                 {
                     // Can't delete our own running exe: let cmd remove the folder after we exit.
-                    Process.Start(new ProcessStartInfo("cmd.exe",
-                        "/c ping 127.0.0.1 -n 3 >nul & rmdir /s /q \"" + Paths.InstallDir + "\"")
-                    { UseShellExecute = false, CreateNoWindow = true });
+                    Process.Start(new ProcessStartInfo(Paths.CmdExe,
+                        "/c \"\"" + Paths.PingExe + "\" 127.0.0.1 -n 3 >nul & rmdir /s /q \"" + Paths.InstallDir + "\"\"")
+                    { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Environment.SystemDirectory });
                 }
                 else
                 {
@@ -180,10 +181,28 @@ namespace KeyboardRescue.Setup
             catch (InvalidOperationException) { /* exited meanwhile */ }
         }
 
-        private static void SecureLogFolder()
+        /// <summary>
+        /// Makes C:\ProgramData\KeyboardRescue a real folder owned by Administrators that only SYSTEM and
+        /// Administrators can write. Anything a normal user may have pre-created there (a folder they own,
+        /// a junction to somewhere else) is moved aside or unlinked first, never followed.
+        /// </summary>
+        private static void SecureLogFolder(StringBuilder log)
         {
-            Directory.CreateDirectory(Paths.ProgramDataDir);
+            var dir = Paths.ProgramDataDir;
+            if (Directory.Exists(dir) && LogFolderTrust.IsReparsePoint(dir))
+            {
+                Directory.Delete(dir, false); // removes the link itself, not its target
+                log.AppendLine("Removed a link that was in place of the log folder");
+            }
+            else if (Directory.Exists(dir) && !LogFolderTrust.IsTrusted(dir))
+            {
+                var aside = dir + ".untrusted-" + DateTime.Now.ToString("yyyyMMddHHmmss");
+                Directory.Move(dir, aside);
+                log.AppendLine("Moved an untrusted log folder aside: " + aside);
+            }
+
             var sec = new DirectorySecurity();
+            sec.SetOwner(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
             sec.SetAccessRuleProtection(true, false);
             const InheritanceFlags inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
             sec.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
@@ -192,7 +211,12 @@ namespace KeyboardRescue.Setup
                 FileSystemRights.FullControl, inherit, PropagationFlags.None, AccessControlType.Allow));
             sec.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
                 FileSystemRights.ReadAndExecute, inherit, PropagationFlags.None, AccessControlType.Allow));
-            Directory.SetAccessControl(Paths.ProgramDataDir, sec);
+
+            if (!Directory.Exists(dir)) Directory.CreateDirectory(dir, sec);
+            Directory.SetAccessControl(dir, sec);
+
+            if (!LogFolderTrust.IsTrusted(dir))
+                throw new InvalidOperationException("The log folder " + dir + " could not be secured.");
         }
 
         private static dynamic ConnectScheduler()

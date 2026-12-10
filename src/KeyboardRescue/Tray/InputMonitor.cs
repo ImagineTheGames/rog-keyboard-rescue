@@ -9,7 +9,8 @@ namespace KeyboardRescue.Tray
 {
     /// <summary>
     /// Watches input timing in the background (raw input, RIDEV_INPUTSINK). Records only WHEN
-    /// the N-KEY keyboard, other keyboards and pointing devices were last used. Key contents are never read.
+    /// the N-KEY keyboard and other keyboards were last used. Key contents are never read.
+    /// Mice are deliberately not watched: a 1-8 kHz gaming mouse would flood the tray with messages.
     /// </summary>
     internal sealed class InputMonitor : NativeWindow, IDisposable
     {
@@ -22,7 +23,6 @@ namespace KeyboardRescue.Tray
             _ids = ids;
             CreateHandle(new CreateParams { Parent = new IntPtr(-3) }); // HWND_MESSAGE: invisible message-only window
             KeyboardRegistered = RawInput.Register(Handle, 0x01, 0x06, RawInput.RIDEV_INPUTSINK | RawInput.RIDEV_DEVNOTIFY);
-            RawInput.Register(Handle, 0x01, 0x02, RawInput.RIDEV_INPUTSINK);
             VendorRegistered = RawInput.Register(Handle, VendorPage, 0, RawInput.RIDEV_INPUTSINK | RawInput.RIDEV_PAGEONLY);
         }
 
@@ -30,7 +30,6 @@ namespace KeyboardRescue.Tray
         public bool VendorRegistered { get; }
         public DateTime? LastNkeyKey { get; private set; }
         public DateTime? LastOtherKey { get; private set; }
-        public DateTime? LastPointer { get; private set; }
         public int VendorReportsSinceNkeyKey { get; private set; }
 
         /// <summary>Raised on the UI thread for every N-KEY keyboard event.</summary>
@@ -63,9 +62,6 @@ namespace KeyboardRescue.Tray
                     {
                         LastOtherKey = now; // other keyboards, and injected keys (no device)
                     }
-                    break;
-                case RawInput.RIM_TYPEMOUSE:
-                    LastPointer = now;
                     break;
                 case RawInput.RIM_TYPEHID:
                     if (IsNKey(h.Device)) VendorReportsSinceNkeyKey++;

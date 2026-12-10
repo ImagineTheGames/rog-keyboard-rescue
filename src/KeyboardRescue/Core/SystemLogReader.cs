@@ -11,8 +11,8 @@ namespace KeyboardRescue.Core
     /// <summary>Finds the SYSTEM task's answer to a reset request in reset.jsonl.</summary>
     internal static class SystemLogReader
     {
-        /// <summary>Latest record of <paramref name="mode"/> stamped at or after <paramref name="since"/>, or null.</summary>
-        public static IDictionary<string, object> FindResult(IEnumerable<string> lines, DateTimeOffset since, string mode)
+        /// <summary>Latest record of <paramref name="mode"/> (and <paramref name="level"/>, if given) stamped at or after <paramref name="since"/>, or null.</summary>
+        public static IDictionary<string, object> FindResult(IEnumerable<string> lines, DateTimeOffset since, string mode, int? level = null)
         {
             var ser = new JavaScriptSerializer();
             foreach (var line in lines.Reverse())
@@ -28,6 +28,7 @@ namespace KeyboardRescue.Core
                 if (!rec.TryGetValue("t", out var t) || !(t is string ts)) continue;
                 if (!DateTimeOffset.TryParse(ts, CultureInfo.InvariantCulture, DateTimeStyles.None, out var stamp)) continue;
                 if (stamp < since) continue;
+                if (level.HasValue && !(rec.TryGetValue("level", out var l) && l is int li && li == level.Value)) continue;
                 return rec;
             }
             return null;

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Media;
 using System.Reflection;
 using System.Threading;
@@ -13,7 +14,7 @@ namespace KeyboardRescue.Tray
     /// <summary>One Fix press: pick a level, probe, run the SYSTEM task, wait for its answer, tell the user, log it.</summary>
     internal sealed class FixCoordinator
     {
-        private static readonly TimeSpan AnswerTimeout = TimeSpan.FromSeconds(30);
+        private static readonly TimeSpan AnswerTimeout = TimeSpan.FromSeconds(45);
         private const int ProbeTimeoutMs = 3000;
 
         private readonly InputMonitor _monitor;
@@ -70,13 +71,18 @@ namespace KeyboardRescue.Tray
         private sealed class Outcome
         {
             public HidProbeResult Probe;
+            public object[] Nodes;
             public int TaskExit;
             public IDictionary<string, object> Result;
         }
 
         private Outcome DoReset(int level)
         {
-            var o = new Outcome { Probe = RunProbe() };
+            var o = new Outcome
+            {
+                Nodes = NodeStates(),
+                Probe = ProbeSetting.Enabled(Paths.UserLogDir) ? RunProbe() : new HidProbeResult { LampArray = "disabled" },
+            };
             var since = DateTimeOffset.Now;
             string ignored;
             o.TaskExit = _runner.Run(Paths.SchtasksExe, "/run /tn \"" + Paths.TaskPath("Reset" + level) + "\"", out ignored);
@@ -85,7 +91,7 @@ namespace KeyboardRescue.Tray
             var sw = Stopwatch.StartNew();
             while (sw.Elapsed < AnswerTimeout)
             {
-                o.Result = SystemLogReader.FindResult(SystemLogReader.ReadLines(Paths.SystemLog), since, "reset");
+                o.Result = SystemLogReader.FindResult(SystemLogReader.ReadLines(Paths.SystemLog), since, "reset", level);
                 if (o.Result != null) break;
                 Thread.Sleep(300);
             }
@@ -98,31 +104,41 @@ namespace KeyboardRescue.Tray
             _lastResetAt = DateTime.Now;
             _lastLevel = level;
 
+            episode["nodes"] = o?.Nodes;
             episode["probe"] = o?.Probe?.ToRecord();
             episode["taskExit"] = o?.TaskExit;
             episode["reset"] = o?.Result;
             JsonLog.Append(Paths.UserLog, episode);
 
-            var r = o?.Result;
-            if (o == null || o.TaskExit != 0)
-                Problem("Couldn't start the reset", "The Keyboard Rescue tasks are missing. Reinstall Keyboard Rescue.");
-            else if (r == null)
-                Problem("The reset didn't answer", "Press Fix again to try a stronger reset.");
-            else if (r.TryGetValue("blockedBy", out var b) && b is string app && app.Length > 0)
-                Problem(app + " blocked the reset", "Close " + app + " (it keeps the keyboard open), then press Fix again.");
-            else if (!Flag(r, "found"))
-                Problem("Keyboard not found", "No ASUS N-KEY keyboard was found on this PC.");
-            else if (Flag(r, "needsReboot"))
-                Problem("Restart needed", "Windows needs a restart to finish resetting the keyboard.");
-            else if (!Flag(r, "success"))
-                Problem("Reset level " + level + " had a problem", "Press Fix again for a stronger reset.");
-            else
+            var m = FixMessages.For(level, o == null ? -1 : o.TaskExit, o?.Result);
+            if (m.State == TrayState.Ok)
             {
                 _awaitingSince = _lastResetAt;
                 _awaitingLevel = level;
-                _notify(TrayState.Ok, "Keyboard reset (level " + level + ")",
-                    "Type something to check. Still dead? Press Fix again for a stronger reset.", ToolTipIcon.Info);
+                _notify(m.State, m.Title, m.Text, ToolTipIcon.Info);
             }
+            else
+            {
+                Problem(m.Title, m.Text);
+            }
+        }
+
+        /// <summary>PnP status of every N-KEY node (parent, interfaces, HID collections) at the Fix press.</summary>
+        private static object[] NodeStates()
+        {
+            try
+            {
+                var pnp = new WindowsPnp();
+                var parent = pnp.FindParent(DeviceIds.Load(Paths.InstallDir));
+                if (parent == null) return new object[0];
+                return pnp.Tree(parent).Select(n => (object)new Dictionary<string, object>
+                {
+                    { "id", DeviceIds.Sanitize(n.InstanceId) },
+                    { "ok", n.State.StatusOk },
+                    { "problem", n.State.ProblemCode },
+                }).ToArray();
+            }
+            catch (Exception) { return null; }
         }
 
         private void OnNkeyKey()
@@ -149,14 +165,11 @@ namespace KeyboardRescue.Tray
             { "source", source },
             { "nkeyKeyAgeSec", Age(_monitor.LastNkeyKey, now) },
             { "otherKeyAgeSec", Age(_monitor.LastOtherKey, now) },
-            { "pointerAgeSec", Age(_monitor.LastPointer, now) },
             { "vendorReportsSinceNkeyKey", _monitor.VendorReportsSinceNkeyKey },
             { "rawInput", new Dictionary<string, object> { { "keyboard", _monitor.KeyboardRegistered }, { "vendor", _monitor.VendorRegistered } } },
         };
 
         private static double? Age(DateTime? t, DateTime now) => t.HasValue ? Math.Round((now - t.Value).TotalSeconds, 1) : (double?)null;
-
-        private static bool Flag(IDictionary<string, object> r, string key) => r.TryGetValue(key, out var v) && v is bool b && b;
 
         /// <summary>Runs `KeyboardRescue.exe probe` in a child process so a hung HID request can't stall the tray.</summary>
         private static HidProbeResult RunProbe()

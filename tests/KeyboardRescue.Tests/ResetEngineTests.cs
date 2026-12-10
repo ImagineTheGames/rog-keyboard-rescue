@@ -151,6 +151,43 @@ namespace KeyboardRescue.Tests
         }
 
         [Fact]
+        public void DeviceTurnsDisabledLate_IsReEnabledByFinish()
+        {
+            var runner = new FakeRunner();
+            var D = DisabledState();
+            var pnp = new FakePnp(Id, Ok(), Ok(), D, D, D, D, D, D, Ok());
+            var r = Engine(pnp, runner).Reset(2, Ids);
+
+            Assert.Contains("/enable-device \"" + Id + "\"", runner.Args);
+            Assert.True(r.Success);
+        }
+
+        [Fact]
+        public void PostResetEnableFails3Times_NotSuccess()
+        {
+            var runner = new FakeRunner { ExitFor = a => a.StartsWith("/enable-device") ? 1 : 0 };
+            var back = Boot.AddDays(19);
+            var pnp = new FakePnp(Id, Ok(Boot), DisabledState(back));
+            var r = new ResetEngine(pnp, runner, Instant, new FakeCycler { Works = true }).Reset(1, Ids);
+
+            Assert.True(runner.Args.Count(a => a.StartsWith("/enable-device")) >= 3);
+            Assert.False(r.Success);
+        }
+
+        [Fact]
+        public void Ensure_ParentShowsUpOnRecheck_DoesNotCyclePort()
+        {
+            var pnp = new FakePnp(null, Ok()) { FindSequence = new Queue<string>(new[] { null, Id }) };
+            var cycler = new FakeCycler { Works = true };
+            var runner = new FakeRunner();
+            var r = new ResetEngine(pnp, runner, Instant, cycler).Ensure(Ids);
+
+            Assert.Null(cycler.CycledByIds);
+            Assert.Empty(runner.Args);
+            Assert.True(r.Found);
+        }
+
+        [Fact]
         public void NoLevel_EverRemovesTheDevice()
         {
             for (int level = 1; level <= 3; level++)
@@ -293,7 +330,17 @@ namespace KeyboardRescue.Tests
                 _last = states.LastOrDefault() ?? Ok();
             }
 
-            public string FindParent(IReadOnlyList<string> hardwareIds) => Scanned && FoundAfterScan != null ? FoundAfterScan : _found;
+            public Queue<string> FindSequence { get; set; }
+
+            public string FindParent(IReadOnlyList<string> hardwareIds)
+            {
+                if (FindSequence != null && FindSequence.Count > 0)
+                {
+                    _found = FindSequence.Dequeue();
+                    return _found;
+                }
+                return Scanned && FoundAfterScan != null ? FoundAfterScan : _found;
+            }
 
             public DeviceState GetState(string instanceId)
             {
